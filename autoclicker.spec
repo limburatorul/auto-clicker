@@ -43,3 +43,9 @@ exe = EXE(
     icon=[SPECPATH + '/app.ico'],
     version=version,
 )
+
+# Signed with the studio's certificate; a checkout without the tools folder beside it stays unsigned.
+import os, subprocess
+sign = os.path.join(SPECPATH, '..', 'tools', 'sign.ps1')
+if os.path.exists(sign):
+    subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', sign, exe.name], check=True)

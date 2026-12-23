@@ -26,7 +26,7 @@ import theme
 import whatsnew
 import winapi
 
-VERSION = "1.1.3"
+VERSION = "1.1.5"
 RELEASES = "https://api.github.com/repos/limburatorul/auto-clicker/releases/latest"
 
 HOTKEY_ID = 1
@@ -41,6 +41,19 @@ HIT_CODES = {(True, False, True, False): 13, (True, False, False, True): 14,
 _waiting = None  # the version swapped in and waiting for the next start
 
 
+def _packaged():
+    """True in the Microsoft Store build (an MSIX package), which the Store updates: GetCurrentPackageFullName
+    returns APPMODEL_ERROR_NO_PACKAGE (15700) outside a package."""
+    try:
+        length = ctypes.c_uint32(0)
+        return ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) != 15700
+    except (AttributeError, OSError):
+        return False
+
+
+STORE = _packaged()
+
+
 def update_in_place():
     """Auto Clicker is one portable .exe, so it updates itself in place: the newest GitHub release's .exe
     is downloaded beside the running one, checked against the size and SHA-256 GitHub published for it,
@@ -52,7 +65,7 @@ def update_in_place():
     # swapped in and would only cost another 88 MB every check. Nothing more until the next start.
     if _waiting:
         return _waiting
-    if not getattr(sys, "frozen", False):
+    if not getattr(sys, "frozen", False) or STORE:
         return None
     exe = sys.executable
     try:

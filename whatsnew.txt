@@ -1,6 +1,9 @@
 # What's new, built into the exe (whatsnew.py reads it). Newest first.
 # "## version | yyyy-mm-dd | title", then the notes: "- " a point, "**bold**" inside a line.
 
+## 1.1.5 | 2026-12-23 | Digitally signed
+- **Auto Clicker is digitally signed now.** Windows names its publisher, Bogdan Tucu, instead of "Unknown publisher". Windows can still show "Windows protected your PC" for a while, until the new certificate has earned its trust: choose More info, then Run anyway.
+
 ## 1.1.3 | 2026-11-03 | Buy me a pizza, in red
 - **Buy me a pizza** is red now, so it's easy to find, and it glows softly every 10 seconds while the window is on screen. It keeps still when the window is minimized, when your pointer is on it, or when Windows animations are off.
 
