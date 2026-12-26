@@ -3,13 +3,11 @@ the chosen one on the right under its 960 x 170 picture. The notes are whatsnew.
 so it works offline and shows every release. It opens once after an update (seen when it is closed, not
 when it opens) and from the What's new link under the Start button."""
 
-import ctypes
 import html
 import os
 import re
 import sys
 from datetime import date
-from ctypes import wintypes
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap
@@ -197,9 +195,6 @@ class WhatsNew(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        # a dark title bar, like the window it came from (DWMWA_USE_IMMERSIVE_DARK_MODE)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(int(self.winId())), 20,
-                                                   ctypes.byref(ctypes.c_int(1)), 4)
         self.buttons[self.shown].setFocus()
 
     def keyPressEvent(self, event):

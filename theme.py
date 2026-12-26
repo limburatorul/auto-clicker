@@ -1,6 +1,13 @@
 """One stylesheet for the whole app - native controls are styled here, once,
 not per widget. Menus and popups stay opaque: on glass they are unreadable."""
 
+import os
+import tempfile
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPolygonF
+from PySide6.QtWidgets import QMessageBox
+
 QSS = """
 #titleBar { background: transparent; }
 #title { color: #E8EAED; font-size: 12px; font-weight: 600; }
@@ -47,6 +54,11 @@ QSpinBox:disabled, QDoubleSpinBox:disabled, QLineEdit:disabled, QComboBox:disabl
     color: rgba(232,234,237,0.30); background: rgba(0,0,0,0.16);
 }
 QComboBox::drop-down { border: none; width: 18px; }
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    subcontrol-origin: border; border: none; background: transparent; width: 18px;
+}
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-position: top right; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-position: bottom right; }
 QComboBox QAbstractItemView {
     background: #1B1E23; border: 1px solid rgba(255,255,255,0.14);
     color: #E8EAED; selection-background-color: rgba(91,157,255,0.35);
@@ -155,6 +167,38 @@ QMenu { background: #1B1E23; border: 1px solid rgba(255,255,255,0.14);
         color: #E8EAED; padding: 4px; }
 QMenu::item { padding: 6px 22px 6px 12px; border-radius: 6px; }
 QMenu::item:selected { background: rgba(91,157,255,0.30); }
+QLabel#noticeTitle { font-size: 13px; font-weight: 700; }
+QPushButton#noticeBtn { background: rgba(91,157,255,0.90); border: 1px solid transparent; border-radius: 8px;
+                        color: #0C1524; font-size: 12px; font-weight: 700; padding: 7px 14px; }
+QPushButton#noticeBtn:hover { background: rgba(120,177,255,0.95); }
+QPushButton#noticeBtn:pressed { background: rgba(74,138,224,0.95); }
 QToolTip { background: #1B1E23; color: #E8EAED;
            border: 1px solid rgba(255,255,255,0.16); padding: 4px; }
 """
+
+
+def qss():
+    """QSS plus the spin box and list arrows. A styled box loses the native ones and a stylesheet can only
+    take a picture for them, so two small ones are drawn into the temp folder."""
+    folder = os.path.join(tempfile.gettempdir(), "ProtagonistLabs", "Auto Clicker")
+    os.makedirs(folder, exist_ok=True)
+    rules = ""
+    for name, tip, base in (("up", 2, 10), ("down", 10, 2)):
+        image = QImage(16, 12, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#AEB2B8"))
+        painter.drawPolygon(QPolygonF([QPointF(3, base), QPointF(13, base), QPointF(8, tip)]))
+        painter.end()
+        path = os.path.join(folder, f"arrow-{name}.png").replace("\\", "/")
+        image.save(path)
+        rules += (f'QSpinBox::{name}-arrow, QDoubleSpinBox::{name}-arrow {{ image: url("{path}"); '
+                  f'width: 8px; height: 6px; }}\n')
+    return QSS + rules + f'QComboBox::down-arrow {{ image: url("{path}"); width: 10px; height: 8px; }}\n'
+
+
+def message(parent, title, text):
+    """A message in the app's look: no Windows icon or sound; Enter and Esc close it."""
+    QMessageBox(QMessageBox.NoIcon, title, text, QMessageBox.Ok, parent).exec()

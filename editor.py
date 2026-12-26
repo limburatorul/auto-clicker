@@ -12,11 +12,12 @@ from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QMessageBox, QPushButton, QSpinBox, QStackedWidget,
+                               QPushButton, QSpinBox, QStackedWidget,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 import engine
 import store
+import theme
 import winapi
 
 BRANCH_TITLES = {"steps": "Do", "then": "Then", "otherwise": "Else"}
@@ -273,8 +274,10 @@ class StepDialog(QDialog):
     def _point_row(self, widgets, with_colour=False):
         widgets["x"] = self._spin(-32000, 32000, 0)
         widgets["y"] = self._spin(-32000, 32000, 0)
-        pick = QPushButton("Pick point & colour" if with_colour else "Pick on screen",
+        pick = QPushButton("Pick point && colour" if with_colour else "Pick on screen",
                            objectName="plainBtn")
+        pick.ensurePolished()
+        pick.setMinimumWidth(pick.sizeHint().width())  # the number fields give way, not the words
         pick.clicked.connect(lambda: self._pick_into(widgets, with_colour))
         row = QWidget()
         line = QHBoxLayout(row)
@@ -623,7 +626,7 @@ class SequenceEditor(QWidget):
         try:
             steps = store.import_steps(path)
         except ValueError as error:
-            QMessageBox.warning(self, "Load sequence", str(error))
+            theme.message(self, "Load sequence", str(error))
             return
         self.steps[:] = steps
         self.rebuild()

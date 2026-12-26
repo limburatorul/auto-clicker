@@ -4,6 +4,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -11,12 +12,12 @@ from datetime import datetime, timezone
 import urllib.request
 from ctypes import wintypes
 
-from PySide6.QtCore import QObject, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QIcon, QKeySequence,
-                           QPainter, QPalette, QPen)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, QUrl, QVariantAnimation, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QIcon,
+                           QKeySequence, QPainter, QPalette, QPen)
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFrame,
                                QHBoxLayout, QInputDialog, QLabel, QListWidget,
-                               QMenu, QMessageBox, QPushButton, QSpinBox,
+                               QMenu, QPushButton, QSpinBox,
                                QTabWidget, QVBoxLayout, QWidget)
 
 import editor
@@ -26,7 +27,7 @@ import theme
 import whatsnew
 import winapi
 
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 RELEASES = "https://api.github.com/repos/limburatorul/auto-clicker/releases/latest"
 
 HOTKEY_ID = 1
@@ -38,7 +39,8 @@ HIT_CODES = {(True, False, True, False): 13, (True, False, False, True): 14,
              (False, False, True, False): 10, (False, False, False, True): 11}
 
 
-_waiting = None  # the version swapped in and waiting for the next start
+_waiting = None  # (version, a line of its notes, size, sha256): swapped in, waiting for the next start
+_updating = threading.Lock()
 
 
 def _packaged():
@@ -54,26 +56,55 @@ def _packaged():
 STORE = _packaged()
 
 
+def _exe():
+    """The portable .exe that updates itself, or None: run from source, or the Store's copy."""
+    return sys.executable if getattr(sys, "frozen", False) and not STORE else None
+
+
+def _verified(path, size, sha):
+    try:
+        with open(path, "rb") as f:
+            return os.fstat(f.fileno()).st_size == size and hashlib.file_digest(f, "sha256").hexdigest() == sha
+    except OSError:
+        return False
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def first_line(body):
+    """The first line of the release notes that says something, without its Markdown."""
+    for line in (body or "").splitlines():
+        line = line.strip().lstrip("-* ")
+        if line and not line.startswith("#") and "sha256:" not in line.lower():
+            line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line).replace("**", "").replace("`", "")
+            return line if len(line) <= 180 else line[:line.rfind(" ", 0, 180)] + "…"
+    return ""
+
+
 def update_in_place():
     """Auto Clicker is one portable .exe, so it updates itself in place: the newest GitHub release's .exe
     is downloaded beside the running one, checked against the size and SHA-256 GitHub published for it,
     and swapped in. Windows lets a running .exe be renamed, so the old one steps aside as <name>.old
-    (deleted at the next start) and nothing has to close; the next start is the new version. Returns
-    that version, or None: run from source, up to date, offline, or a folder it may not write to."""
+    (deleted at the next start) and nothing has to close; the next start is the new version, or start_new()
+    starts it at once when the user presses Install. Returns that version, or None: run from source, the
+    Store's copy, up to date, offline, or a folder it may not write to."""
     global _waiting
     # Already swapped in: the running copy is now the .old, so a second download could never be
     # swapped in and would only cost another 88 MB every check. Nothing more until the next start.
     if _waiting:
-        return _waiting
-    if not getattr(sys, "frozen", False) or STORE:
+        return _waiting[0]
+    exe = _exe()
+    if not exe or not _updating.acquire(blocking=False):
         return None
-    exe = sys.executable
+    fresh = exe + ".part"
     try:
-        os.remove(exe + ".old")
-    except OSError:
-        pass
-    fresh = exe + ".new"
-    try:
+        _remove(exe + ".old")
+        _remove(fresh)  # cut off by closing the app
         request = urllib.request.Request(RELEASES, headers={"User-Agent": "Auto Clicker"})
         with urllib.request.urlopen(request, timeout=30) as r:
             release = json.load(r)
@@ -84,29 +115,70 @@ def update_in_place():
         digest = asset.get("digest") or ""
         if not digest.startswith("sha256:"):
             return None  # nothing to check it against: never run
-        sha = hashlib.sha256()
-        with urllib.request.urlopen(asset["browser_download_url"], timeout=60) as r, open(fresh, "wb") as f:
-            while chunk := r.read(1 << 16):
-                f.write(chunk)
-                sha.update(chunk)
-        # the size catches a cut-off download, the checksum everything else
-        if os.path.getsize(fresh) != asset["size"] or sha.hexdigest() != digest[7:].lower():
-            os.remove(fresh)
-            return None
-        os.replace(exe, exe + ".old")
-        try:
-            os.replace(fresh, exe)
-        except OSError:
-            os.replace(exe + ".old", exe)  # never leave the folder without its .exe
-            raise
-        _waiting = tag
+        size, sha = asset["size"], digest[7:].lower()
+        if not _verified(exe, size, sha):  # else another copy of the app already put this release in place
+            with urllib.request.urlopen(asset["browser_download_url"], timeout=60) as r, open(fresh, "wb") as f:
+                while chunk := r.read(1 << 16):
+                    f.write(chunk)
+            # the size catches a cut-off download, the checksum everything else
+            if not _verified(fresh, size, sha):
+                _remove(fresh)
+                return None
+            os.replace(exe, exe + ".old")
+            try:
+                os.replace(fresh, exe)
+            except OSError:
+                os.replace(exe + ".old", exe)  # never leave the folder without its .exe
+                raise
+        _waiting = (tag, first_line(release.get("body")), size, sha)
         return tag
     except (OSError, ValueError, KeyError, StopIteration):
-        try:
-            os.remove(fresh)
-        except OSError:
-            pass
+        _remove(fresh)
         return None
+    finally:
+        _updating.release()
+
+
+def start_new():
+    """Starts the swapped-in version, checked once more first and held open so nothing can write to it
+    between the check and the start. False when it isn't the verified file any more: the old one goes back,
+    nothing is started and the next check downloads it again."""
+    global _waiting
+    exe = _exe()
+    if not exe or not _waiting:
+        return False
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    # GENERIC_READ, FILE_SHARE_READ only, OPEN_EXISTING
+    held = kernel32.CreateFileW(exe, 0x80000000, 1, None, 3, 0, None)
+    try:
+        if held != wintypes.HANDLE(-1).value and _verified(exe, *_waiting[2:]):
+            # without this, a one-file exe started by itself would share this copy's unpacked files
+            subprocess.Popen([exe], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+            return True
+    except OSError:
+        return False  # still the verified file: the offer stays
+    finally:
+        if held != wintypes.HANDLE(-1).value:
+            kernel32.CloseHandle(held)
+    try:
+        if os.path.exists(exe + ".old"):
+            os.replace(exe + ".old", exe)
+    except OSError:
+        pass
+    _waiting = None
+    return False
+
+
+class DarkTitles(QObject):
+    """Every dialog gets the dark title bar (DWMWA_USE_IMMERSIVE_DARK_MODE), not Windows' light one."""
+
+    def eventFilter(self, widget, event):
+        if event.type() == QEvent.Show and isinstance(widget, QDialog):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(int(widget.winId())), 20,
+                                                       ctypes.byref(ctypes.c_int(1)), 4)
+        return False
 
 
 # -- the Protagonist Labs apps ----------------------------------------------
@@ -310,11 +382,32 @@ class AutoClicker(QWidget):
         self.offer.hide()
         body.addWidget(self.offer)
 
-        self.updated = QLabel("", objectName="hint")
-        self.updated.setAlignment(Qt.AlignCenter)
-        self.updated.setWordWrap(True)
-        self.updated.hide()
-        body.addWidget(self.updated)
+        # A downloaded update stays offered here until it is installed: a bar at the bottom of the window,
+        # folded into one button after "Later".
+        self.update_bar = QFrame(objectName="card")
+        column = QVBoxLayout(self.update_bar)
+        column.setContentsMargins(14, 10, 14, 10)
+        column.setSpacing(6)
+        self.update_title = QLabel(objectName="noticeTitle", wordWrap=True)
+        self.update_note = QLabel(objectName="hint", wordWrap=True)
+        column.addWidget(self.update_title)
+        column.addWidget(self.update_note)
+        row = QHBoxLayout()
+        self.update_now = QPushButton("Install and restart", objectName="noticeBtn")
+        self.update_now.clicked.connect(self._install_update)
+        self.update_later = QPushButton("Later", objectName="plainBtn")
+        self.update_later.clicked.connect(self._later)
+        row.addWidget(self.update_now)
+        row.addWidget(self.update_later)
+        row.addStretch()
+        column.addLayout(row)
+        self.update_bar.hide()
+        body.addWidget(self.update_bar)
+        self._told = None  # the version already announced
+        self.update_btn = QPushButton("", objectName="plainBtn")
+        self.update_btn.clicked.connect(self._install_update)
+        self.update_btn.hide()
+        body.addWidget(self.update_btn)
         self._update_done = _Updated()
         self._update_done.done.connect(self._on_updated)
         self._check_update()
@@ -543,7 +636,7 @@ class AutoClicker(QWidget):
 
     def _delete_profile(self):
         if len(self.config.profiles) == 1:
-            QMessageBox.information(self, "Delete profile", "The last profile stays.")
+            theme.message(self, "Delete profile", "The last profile stays.")
             return
         del self.config.profiles[self.config.data["active"]]
         self.config.data["active"] = 0
@@ -660,9 +753,55 @@ class AutoClicker(QWidget):
         threading.Thread(target=lambda: self._update_done.done.emit(update_in_place() or ""), daemon=True).start()
 
     def _on_updated(self, version):
-        if version:
-            self.updated.setText(f"Auto Clicker {version} is downloaded and checked. It starts the next time you open Auto Clicker.")
-            self.updated.show()
+        if not version or version == self._told:  # once: later checks only say the same
+            return
+        self._told = version
+        line = _waiting[1] if _waiting else ""
+        self.update_title.setText(f"Version {version} is ready")
+        self.update_note.setText(line if len(line) <= 90 else line[:90].rsplit(" ", 1)[0] + "\u2026")
+        self.update_note.setVisible(bool(line))
+        self.update_btn.setText(f"Install version {version}")
+        self.update_btn.hide()
+        self.update_bar.show()
+        self._grow()
+
+    def _later(self):
+        self.update_bar.hide()
+        self.update_btn.show()
+        self._grow()
+
+    def _grow(self):
+        """Room for the bar below what is there, not squeezed out of it. On a short screen the extras at the
+        bottom make way, so the install button is never below the screen's edge."""
+        area = self.screen().availableGeometry()
+        for extra in (None, self.works, self.offer, self.pizza, self.update_note):
+            if extra:
+                extra.hide()
+            self.layout().activate()
+            height = max(660, self.layout().totalSizeHint().height())
+            if height <= area.height():
+                break
+        self.resize(self.width(), height)
+        if self.isVisible() and self.y() + height > area.bottom() + 1:
+            self.move(self.x(), max(area.top(), area.bottom() + 1 - height))
+
+    def _install_update(self):
+        self.close()  # lets go of the hotkey before the new copy asks for it
+        if start_new():
+            return
+        self.show()
+        if _waiting:
+            self.update_title.setText("Update not installed")
+            self.update_note.setText("It starts the next time you open Auto Clicker.")
+            self.update_note.show()
+            self.update_btn.hide()
+            self.update_bar.show()
+            self._grow()
+        else:  # the file changed since it was checked: fetched again
+            self.update_btn.hide()
+            self.update_bar.hide()
+            self._told = None
+            self._check_update()
 
     def _on_works_with(self, html):
         self.works.setText(html)
@@ -824,9 +963,10 @@ def main():
     palette.setColor(QPalette.Base, QColor("#1B1E23"))
     palette.setColor(QPalette.WindowText, QColor("#E8EAED"))
     app.setPalette(palette)
-    app.setStyleSheet(theme.QSS)  # app-level: popups (combo lists, menus) are
+    app.setStyleSheet(theme.qss())  # app-level: popups (combo lists, menus) are
                                   # separate top-level windows, outside a
                                   # widget-level stylesheet's reach
+    app.installEventFilter(DarkTitles(app))
     store.move_old_data()  # before anything reads the settings
     window = AutoClicker()
     window.show()

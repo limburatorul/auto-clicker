@@ -1,6 +1,11 @@
 # What's new, built into the exe (whatsnew.py reads it). Newest first.
 # "## version | yyyy-mm-dd | title", then the notes: "- " a point, "**bold**" inside a line.
 
+## 1.1.6 | 2026-12-26 | Updates that wait for you
+- **A new version downloads by itself**, then waits in a small bar at the bottom of the window: **Install and restart** or **Later**.
+- **Missed it?** The button stays in the main window until you press it, and the new version also starts the next time you open Auto Clicker.
+- Messages and dialogs now have the same dark look as the rest of the app.
+
 ## 1.1.5 | 2026-12-23 | Digitally signed
 - **Auto Clicker is digitally signed now.** Windows names its publisher, Bogdan Tucu, instead of "Unknown publisher". Windows can still show "Windows protected your PC" for a while, until the new certificate has earned its trust: choose More info, then Run anyway.
 
